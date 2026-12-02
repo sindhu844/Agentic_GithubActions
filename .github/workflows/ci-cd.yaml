@@ -56,7 +56,7 @@ jobs:
         if: ${{ failure() }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python scripts/ci_failure_agent.py
+        run: python scripts/agent.py
 
       # 8. Upload CI logs and AI report
       - name: Upload AI Analysis Report
