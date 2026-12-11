@@ -1,8 +1,8 @@
 
-test("demonstrate a flaky test", () => {
-  const randomValue = Math.random();
+// test("demonstrate a flaky test", () => {
+//   const randomValue = Math.random();
 
-  console.log("Generated value:", randomValue);
+//   console.log("Generated value:", randomValue);
 
-  expect(randomValue).toBeGreaterThan(0.5);
-});
+//   expect(randomValue).toBeGreaterThan(0.5);
+// });
