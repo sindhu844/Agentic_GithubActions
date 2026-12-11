@@ -55,7 +55,7 @@ jobs:
           SHA: ${{ github.sha }}
           ATTEMPT: ${{ github.run_attempt }}
         run: |
-          python3 -c '
+          python3 - << 'EOF'
           import json, os
           from pathlib import Path
 
@@ -68,15 +68,17 @@ jobs:
               for suite in results.get("testResults", []):
                   file_name = os.path.basename(suite.get("name", "unknown"))
                   for assertion in suite.get("assertionResults", []):
+                      title = assertion.get("title", "unknown")
                       data.append({
-                          "test": f"{file_name} > {assertion.get(\"title\", \"unknown\")}",
+                          "test": f"{file_name} > {title}",
                           "commit": os.environ["SHA"][:7],
                           "attempt": int(os.environ["ATTEMPT"]),
                           "outcome": assertion.get("status", "unknown"),
                       })
 
           history_path.write_text(json.dumps(data[-100:], indent=2))
-          '
+          EOF
+
 
       - name: Save test history
         if: ${{ always() }}
