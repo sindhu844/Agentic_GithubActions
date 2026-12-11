@@ -9,6 +9,10 @@ on:
     branches:
       - main
 
+permissions:
+  contents: write
+  pull-requests: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -32,7 +36,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: history.json
-          key: test-history-${{ github.ref_name }}-${{ github.run_id }}
+          key: test-history-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             test-history-${{ github.ref_name }}-
 
@@ -42,27 +46,36 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          npm test -- --watchAll=false --runInBand 2>&1 | tee -a ci.log
+          npm test -- --watchAll=false --runInBand --json --outputFile=jest-results.json 2>&1 | tee -a ci.log
 
       - name: Record run outcome
+        if: ${{ always() }}
         shell: bash
         env:
-          OUTCOME: ${{ steps.test.outcome }}
           SHA: ${{ github.sha }}
           ATTEMPT: ${{ github.run_attempt }}
         run: |
           python3 -c '
           import json, os
           from pathlib import Path
-          p = Path("history.json")
-          data = json.loads(p.read_text()) if p.exists() else []
-          data.append({
-              "test": "flaky.test.js > random threshold check",
-              "commit": os.environ["SHA"][:7],
-              "attempt": int(os.environ["ATTEMPT"]),
-              "outcome": "passed" if os.environ["OUTCOME"] == "success" else "failed",
-          })
-          p.write_text(json.dumps(data[-30:], indent=2))
+
+          history_path = Path("history.json")
+          data = json.loads(history_path.read_text()) if history_path.exists() else []
+
+          results_path = Path("jest-results.json")
+          if results_path.exists():
+              results = json.loads(results_path.read_text())
+              for suite in results.get("testResults", []):
+                  file_name = os.path.basename(suite.get("name", "unknown"))
+                  for assertion in suite.get("assertionResults", []):
+                      data.append({
+                          "test": f"{file_name} > {assertion.get(\"title\", \"unknown\")}",
+                          "commit": os.environ["SHA"][:7],
+                          "attempt": int(os.environ["ATTEMPT"]),
+                          "outcome": assertion.get("status", "unknown"),
+                      })
+
+          history_path.write_text(json.dumps(data[-100:], indent=2))
           '
 
       - name: Save test history
@@ -70,7 +83,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: history.json
-          key: test-history-${{ github.ref_name }}-${{ github.run_id }}
+          key: test-history-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Fail if tests failed
         if: ${{ steps.test.outcome == 'failure' }}
@@ -96,7 +109,30 @@ jobs:
         if: ${{ failure() }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python scripts/agent.py
+        run: |
+          python scripts/agent.py
+          cat agent-report.md >> $GITHUB_STEP_SUMMARY
+
+      - name: Verify AI proposed fix
+        id: verify_fix
+        if: ${{ failure() && hashFiles('.create_fix_pr') != '' }}
+        shell: bash
+        run: |
+          npm test -- --watchAll=false --runInBand
+          npm run build
+
+      - name: Create Auto-Fix Pull Request
+        if: ${{ failure() && steps.verify_fix.outcome == 'success' }}
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: ai-fix/run-${{ github.run_id }}
+          delete-branch: true
+          title: "fix(ci): AI-suggested fix for run #${{ github.run_number }}"
+          body-path: agent-report.md
+          commit-message: "fix(ci): apply Gemini AI triage fix"
+          add-paths: |
+            src/
 
       - name: Upload AI Analysis Report
         if: ${{ always() }}
